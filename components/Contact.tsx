@@ -3,6 +3,7 @@
 
 import Link from "next/link";
 import { useState, type FormEvent } from "react";
+import emailjs from "@emailjs/browser";
 import {
   ArrowUpRight,
   Mail,
@@ -27,57 +28,101 @@ export default function Contact() {
   const [status, setStatus] = useState<FormStatus>("idle");
   const [message, setMessage] = useState("");
 
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  
+async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  event.preventDefault();
 
-    if (status === "loading") return;
+  if (status === "loading") return;
 
-    setStatus("loading");
-    setMessage("");
+  setStatus("loading");
+  setMessage("");
 
-    const form = event.currentTarget;
-    const formData = new FormData(form);
+  const form = event.currentTarget;
+  const formData = new FormData(form);
 
-    const payload = {
-      name: String(formData.get("name") || "").trim(),
-      company: String(formData.get("company") || "").trim(),
-      email: String(formData.get("email") || "").trim(),
-      phone: String(formData.get("phone") || "").trim(),
-      service: String(formData.get("service") || "").trim(),
-      details: String(formData.get("details") || "").trim(),
+  const payload = {
+    name: String(formData.get("name") || "").trim(),
+    company: String(formData.get("company") || "").trim(),
+    email: String(formData.get("email") || "").trim(),
+    phone: String(formData.get("phone") || "").trim(),
+    service: String(formData.get("service") || "").trim(),
+    details: String(formData.get("details") || "").trim(),
+  };
+
+  const serviceId = process.env.NEXT_PUBLIC_EMAILJS_SERVICE_ID;
+  const publicKey = process.env.NEXT_PUBLIC_EMAILJS_PUBLIC_KEY;
+  const adminTemplateId =
+    process.env.NEXT_PUBLIC_EMAILJS_ADMIN_TEMPLATE_ID;
+  const customerTemplateId =
+    process.env.NEXT_PUBLIC_EMAILJS_CUSTOMER_TEMPLATE_ID;
+
+  if (!serviceId || !publicKey || !adminTemplateId || !customerTemplateId) {
+    setStatus("error");
+    setMessage("The contact service is temporarily unavailable.");
+    return;
+  }
+
+  try {
+    const commonParams = {
+      from_name: payload.name,
+      from_email: payload.email,
+      company: payload.company || "Not provided",
+      phone: payload.phone || "Not provided",
+      service: payload.service,
+      details: payload.details,
+      reply_to: payload.email,
     };
 
+    // 1. Send enquiry notification to Emarq.
+    await emailjs.send(
+      serviceId,
+      adminTemplateId,
+      {
+        ...commonParams,
+        to_email: "info@emarq.ae",
+        subject: `New project enquiry: ${payload.name}`,
+      },
+      { publicKey }
+    );
+
+    // 2. Send acknowledgement to the customer.
     try {
-      const response = await fetch("/api/contact", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
+      await emailjs.send(
+        serviceId,
+        customerTemplateId,
+        {
+          ...commonParams,
+          to_email: payload.email,
+          customer_name: payload.name,
+          subject: "We've received your enquiry | Emarq",
         },
-        body: JSON.stringify(payload),
-      });
-
-      const result = await response.json();
-
-      if (!response.ok) {
-        throw new Error(
-          result.message || "Unable to send your enquiry. Please try again."
-        );
-      }
-
-      setStatus("success");
-      setMessage(
-        result.message || "Thank you! Your enquiry has been sent successfully."
+        { publicKey }
       );
-      form.reset();
-    } catch (error) {
-      setStatus("error");
+
       setMessage(
-        error instanceof Error
-          ? error.message
-          : "Something went wrong. Please try again."
+        "Thank you! Your enquiry has been sent successfully. Please check your email for confirmation."
+      );
+    } catch (customerError) {
+      // Admin notification succeeded, so the enquiry is received.
+      console.error("Customer acknowledgement failed:", customerError);
+
+      setMessage(
+        "Your enquiry has been received. Thank you for contacting Emarq."
       );
     }
+
+    setStatus("success");
+    form.reset();
+  } catch (error) {
+    console.error("EmailJS admin notification failed:", error);
+
+    setStatus("error");
+    setMessage(
+      "We couldn't process your enquiry right now. Please try again later."
+    );
   }
+}
+
 
   return (
     <section
